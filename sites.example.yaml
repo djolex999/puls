@@ -1,0 +1,12 @@
+# Example probe configuration. Copy to sites.yaml and edit.
+timeout: 5s
+sites:
+  - name: pripremi
+    url: https://pripremi.rs
+  - name: site
+    url: https://djmarkovic.com
+    expect_status: 200
+  - name: vir
+    url: https://virwiki.dev
+  - name: growthq
+    url: https://growthq.rs
