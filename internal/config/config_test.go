@@ -117,6 +117,32 @@ sites: []
 			part: "no sites",
 		},
 		{
+			name: "empty file",
+			yaml: ``,
+			fail: ErrInvalid,
+			part: "no sites",
+		},
+		{
+			name: "unknown site key",
+			yaml: `sites:
+  - name: example
+    url: https://example.com
+    expect_stauts: 200
+`,
+			fail: ErrInvalid,
+			part: "expect_stauts",
+		},
+		{
+			name: "unknown top-level key",
+			yaml: `timout: 5s
+sites:
+  - name: example
+    url: https://example.com
+`,
+			fail: ErrInvalid,
+			part: "timout",
+		},
+		{
 			name: "url is not http or https",
 			yaml: `sites:
   - name: ftp-site
@@ -124,6 +150,36 @@ sites: []
 `,
 			fail: ErrInvalid,
 			part: "http or https",
+		},
+		{
+			name: "expect_status below 100",
+			yaml: `sites:
+  - name: zero
+    url: https://example.com
+    expect_status: 0
+`,
+			fail: ErrInvalid,
+			part: "expect_status",
+		},
+		{
+			name: "expect_status 99",
+			yaml: `sites:
+  - name: ninety-nine
+    url: https://example.com
+    expect_status: 99
+`,
+			fail: ErrInvalid,
+			part: "expect_status",
+		},
+		{
+			name: "expect_status above 599",
+			yaml: `sites:
+  - name: six-hundred
+    url: https://example.com
+    expect_status: 600
+`,
+			fail: ErrInvalid,
+			part: "expect_status",
 		},
 		{
 			name: "malformed yaml",

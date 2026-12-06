@@ -5,8 +5,10 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"time"
@@ -72,7 +74,16 @@ func Load(path string) (*Config, error) {
 	}
 
 	var raw rawConfig
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	// WHY KnownFields: a misspelled key such as expect_stauts would otherwise
+	// be ignored and silently fall back to its default.
+	dec.KnownFields(true)
+	if err := dec.Decode(&raw); err != nil {
+		// WHY: an empty file decodes to io.EOF, which means the same thing as a
+		// file with no sites, so it gets the same invalid-config error.
+		if errors.Is(err, io.EOF) {
+			return nil, invalidf("no sites configured")
+		}
 		// WHY: two %w verbs keep both errors.Is(err, ErrInvalid) and the
 		// underlying YAML error reachable via errors.As.
 		return nil, fmt.Errorf("%w: parse %s: %w", ErrInvalid, path, err)
@@ -132,6 +143,11 @@ func (s rawSite) build(index int) (Site, error) {
 	status := defaultExpectStatus
 	if s.ExpectStatus != nil {
 		status = *s.ExpectStatus
+		// WHY: HTTP status codes are three digits; a value outside 100-599 can
+		// never match a real response.
+		if status < 100 || status > 599 {
+			return Site{}, invalidf("site %d (%q): expect_status %d must be between 100 and 599", index, s.Name, status)
+		}
 	}
 
 	return Site{Name: s.Name, URL: s.URL, ExpectStatus: status}, nil

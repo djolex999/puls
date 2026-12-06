@@ -146,6 +146,65 @@ func TestCheckRetriesOnServerError(t *testing.T) {
 	}
 }
 
+func TestCheckRetriesOnConnectionError(t *testing.T) {
+	useFastRetry(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	url := srv.URL
+	srv.Close()
+
+	got := Check(context.Background(), &http.Client{}, config.Site{
+		Name:         "closed",
+		URL:          url,
+		ExpectStatus: http.StatusOK,
+	}, time.Second)
+
+	if got.Status != StatusFail {
+		t.Fatalf("Status = %q, want %q", got.Status, StatusFail)
+	}
+	if got.Attempts != 2 {
+		t.Errorf("Attempts = %d, want 2", got.Attempts)
+	}
+	if got.Err == "" {
+		t.Error("Err is empty, want the connection error")
+	}
+}
+
+func TestCheckSucceedsAfterRetry(t *testing.T) {
+	useFastRetry(t)
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	got := Check(context.Background(), srv.Client(), config.Site{
+		Name:         "flaky",
+		URL:          srv.URL,
+		ExpectStatus: http.StatusOK,
+	}, time.Second)
+
+	if got.Status != StatusOK {
+		t.Fatalf("Status = %q, want %q (err %q)", got.Status, StatusOK, got.Err)
+	}
+	if got.StatusCode != http.StatusOK {
+		t.Errorf("StatusCode = %d, want %d", got.StatusCode, http.StatusOK)
+	}
+	if got.Attempts != 2 {
+		t.Errorf("Attempts = %d, want 2", got.Attempts)
+	}
+	if seen := int(hits.Load()); seen != 2 {
+		t.Errorf("server saw %d requests, want 2", seen)
+	}
+}
+
 func TestCheckTimeout(t *testing.T) {
 	useFastRetry(t)
 
@@ -173,18 +232,26 @@ func TestCheckTimeout(t *testing.T) {
 	if got.Status != StatusFail {
 		t.Fatalf("Status = %q, want %q", got.Status, StatusFail)
 	}
+	if got.Attempts != 2 {
+		t.Errorf("Attempts = %d, want 2", got.Attempts)
+	}
 	if !strings.Contains(got.Err, "context deadline exceeded") {
 		t.Errorf("Err = %q, want it to mention the deadline", got.Err)
 	}
 }
 
 func TestCheckAllPreservesYAMLOrder(t *testing.T) {
+	const (
+		slowDelay   = 250 * time.Millisecond
+		mediumDelay = 150 * time.Millisecond
+	)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/slow":
-			time.Sleep(60 * time.Millisecond)
+			time.Sleep(slowDelay)
 		case "/medium":
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(mediumDelay)
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -199,7 +266,17 @@ func TestCheckAllPreservesYAMLOrder(t *testing.T) {
 		},
 	}
 
+	start := time.Now()
 	got := CheckAll(context.Background(), srv.Client(), cfg)
+	elapsed := time.Since(start)
+
+	// WHY: checking sequentially would take the sum of the delays; finishing
+	// well below that proves the goroutines ran concurrently. The margin is
+	// large enough to stay stable under -race and still far below the sum.
+	sum := slowDelay + mediumDelay
+	if elapsed >= sum-75*time.Millisecond {
+		t.Errorf("CheckAll() took %v, want clearly under %v (the sum of the delays)", elapsed, sum)
+	}
 
 	if len(got) != len(cfg.Sites) {
 		t.Fatalf("len(results) = %d, want %d", len(got), len(cfg.Sites))

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/djolex999/probe/internal/config"
@@ -59,17 +60,16 @@ var retryDelay = 500 * time.Millisecond
 // including a wrong status or an expiring certificate, not just transport
 // errors. TLSDaysLeft is -1 for plain HTTP, and Attempts is 1 or 2.
 //
-// JSON note: the latency_ms and dns_ms tags follow the spec's names, but
-// encoding/json writes a time.Duration as an integer number of nanoseconds.
-// internal/report must convert those two fields to milliseconds before
-// encoding (or encode its own DTO) if the JSON output should really be in ms.
+// JSON note: internal/report owns the JSON shape. Latency and DNS are excluded
+// from encoding here because encoding/json writes a time.Duration as an
+// integer number of nanoseconds, not the milliseconds the JSON output promises.
 type Result struct {
 	Name        string        `json:"name"`
 	URL         string        `json:"url"`
 	Status      Status        `json:"status"`
 	StatusCode  int           `json:"status_code"`
-	Latency     time.Duration `json:"latency_ms"`
-	DNS         time.Duration `json:"dns_ms"`
+	Latency     time.Duration `json:"-"`
+	DNS         time.Duration `json:"-"`
 	TLSDaysLeft int           `json:"tls_days_left"`
 	Err         string        `json:"err,omitempty"`
 	Attempts    int           `json:"attempts"`
@@ -78,9 +78,9 @@ type Result struct {
 // Check probes one site and returns its result.
 //
 // Each attempt gets its own context.WithTimeout. WHY: the deadline then covers
-// DNS, connect, TLS and waiting for the first byte, and a caller can cancel
-// the whole check through ctx. http.Client.Timeout would be shared by every
-// site using the client and the caller could not cancel it.
+// DNS, connect, TLS and waiting for the first byte, and the caller (Ctrl-C)
+// can cancel the whole check through ctx. http.Client.Timeout applies per Do
+// call, not across sites, but the caller cannot cancel it.
 func Check(ctx context.Context, client *http.Client, site config.Site, timeout time.Duration) Result {
 	attempts := 0
 	var last attemptResult
@@ -112,19 +112,22 @@ func checkOnce(ctx context.Context, client *http.Client, url string, timeout tim
 	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// WHY atomic: on a timeout client.Do can return while the transport is
+	// still dialling, so these httptrace callbacks may keep running after this
+	// function reads the values. Plain variables would race with them.
 	var (
-		dnsStart  time.Time
-		dns       time.Duration
-		firstByte time.Time
+		dnsStart  atomic.Int64 // UnixNano when DNS started; 0 means it did not
+		dnsNanos  atomic.Int64 // completed DNS lookup duration in nanoseconds
+		firstByte atomic.Int64 // UnixNano of the first response byte; 0 means none
 	)
 	trace := &httptrace.ClientTrace{
-		DNSStart: func(httptrace.DNSStartInfo) { dnsStart = time.Now() },
+		DNSStart: func(httptrace.DNSStartInfo) { dnsStart.Store(time.Now().UnixNano()) },
 		DNSDone: func(httptrace.DNSDoneInfo) {
-			if !dnsStart.IsZero() {
-				dns = time.Since(dnsStart)
+			if start := dnsStart.Load(); start != 0 {
+				dnsNanos.Store(time.Now().UnixNano() - start)
 			}
 		},
-		GotFirstResponseByte: func() { firstByte = time.Now() },
+		GotFirstResponseByte: func() { firstByte.Store(time.Now().UnixNano()) },
 	}
 
 	req, err := http.NewRequestWithContext(
@@ -143,9 +146,10 @@ func checkOnce(ctx context.Context, client *http.Client, url string, timeout tim
 	resp, err := client.Do(req)
 
 	latency := time.Duration(0)
-	if !firstByte.IsZero() {
-		latency = firstByte.Sub(start)
+	if fb := firstByte.Load(); fb != 0 {
+		latency = time.Duration(fb - start.UnixNano())
 	}
+	dns := time.Duration(dnsNanos.Load())
 
 	if err != nil {
 		// WHY: any transport error, including a per-attempt timeout, gets the

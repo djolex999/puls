@@ -44,6 +44,11 @@ sites:
 
 `expect_status` defaults to `200`.
 
+Redirects are followed automatically, so the status code, latency, DNS time and
+TLS details describe the final hop after every redirect. This means
+`expect_status: 301` can never match: a redirecting site is judged by where it
+lands.
+
 ### Table output
 
 The table is aligned with `text/tabwriter`. The `ATTEMPTS` column appears only
@@ -55,8 +60,11 @@ Illustrative output — your values will differ:
 NAME      STATUS  CODE  LATENCY  DNS   TLS DAYS  ATTEMPTS  ERR
 pripremi  ok      200   184ms    12ms  71        1         -
 site      slow    200   2413ms   8ms   45        1         -
-vir       fail    -     3001ms   0ms   -         2         context deadline exceeded
+vir       fail    -     0ms      0ms   -         2         Get "https://virwiki.dev": context deadline exceeded
 ```
+
+A site that times out takes about twice the configured timeout plus the 500ms
+retry delay, because the timed-out request is retried once.
 
 ### JSON output
 
@@ -82,10 +90,10 @@ Illustrative output — your values will differ:
     "url": "https://virwiki.dev",
     "status": "fail",
     "status_code": 0,
-    "latency_ms": 3001,
+    "latency_ms": 0,
     "dns_ms": 0,
     "tls_days_left": -1,
-    "err": "context deadline exceeded",
+    "err": "Get \"https://virwiki.dev\": context deadline exceeded",
     "attempts": 2
   }
 ]

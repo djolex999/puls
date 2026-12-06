@@ -98,8 +98,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 
 	// WHY no http.Client.Timeout: each attempt gets its own context deadline
-	// from cfg.Timeout, and a client-wide timeout would also cap the retry
-	// pause. The context is the single place where time is bounded.
+	// from cfg.Timeout, and Ctrl-C cancels every in-flight check through ctx.
+	// Client.Timeout applies per Do call, not across sites, but the caller
+	// cannot cancel it.
 	client := &http.Client{}
 
 	results := check.CheckAll(ctx, client, cfg)

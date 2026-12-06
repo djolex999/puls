@@ -42,6 +42,8 @@ func TestRunExitCodes(t *testing.T) {
 	okConfig := writeConfig(t, configWithSite(okServer.URL))
 	failConfig := writeConfig(t, configWithSite(failServer.URL))
 	invalidConfig := writeConfig(t, "sites: []\n")
+	missingURLConfig := writeConfig(t, "sites:\n  - name: no-url\n")
+	badTimeoutConfig := writeConfig(t, "timeout: soon\nsites:\n  - name: test\n    url: https://example.com\n")
 	missingConfig := filepath.Join(t.TempDir(), "missing.yaml")
 
 	tests := []struct {
@@ -56,6 +58,8 @@ func TestRunExitCodes(t *testing.T) {
 		{name: "ok with json after the file", args: []string{"check", okConfig, "--json"}, wantCode: 0, wantStdout: true},
 		{name: "failed site exits 1", args: []string{"check", failConfig}, wantCode: 1, wantStdout: true},
 		{name: "invalid config exits 2", args: []string{"check", invalidConfig}, wantCode: 2, wantStderr: true},
+		{name: "config missing url exits 2", args: []string{"check", missingURLConfig}, wantCode: 2, wantStderr: true},
+		{name: "config bad timeout exits 2", args: []string{"check", badTimeoutConfig}, wantCode: 2, wantStderr: true},
 		{name: "missing config file exits 2", args: []string{"check", missingConfig}, wantCode: 2, wantStderr: true},
 		{name: "no arguments", args: nil, wantCode: 2, wantStderr: true},
 		{name: "unknown command", args: []string{"bogus"}, wantCode: 2, wantStderr: true},
