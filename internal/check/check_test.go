@@ -2,6 +2,14 @@ package check
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -228,5 +236,110 @@ func TestCheckTLSDaysLeft(t *testing.T) {
 	}
 	if got.TLSDaysLeft <= 0 {
 		t.Errorf("TLSDaysLeft = %d, want a positive number of days", got.TLSDaysLeft)
+	}
+}
+
+func TestCheckSlowWhenFirstByteExceedsThreshold(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// WHY a real sleep just over the threshold: the alternative is making
+		// slowLatency a package variable, which would change production code
+		// only for a test. Sleeping 100ms past the boundary keeps the test near
+		// 2.1s (well under the 3s budget) while proving it is crossed.
+		time.Sleep(slowLatency + 100*time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	got := Check(context.Background(), srv.Client(), config.Site{
+		Name:         "slow",
+		URL:          srv.URL,
+		ExpectStatus: http.StatusOK,
+	}, slowLatency+2*time.Second)
+
+	if got.Status != StatusSlow {
+		t.Fatalf("Status = %q, want %q (err %q, latency %v)", got.Status, StatusSlow, got.Err, got.Latency)
+	}
+	if got.StatusCode != http.StatusOK {
+		t.Errorf("StatusCode = %d, want %d", got.StatusCode, http.StatusOK)
+	}
+	if got.Err != "" {
+		t.Errorf("Err = %q, want empty", got.Err)
+	}
+}
+
+// shortLivedCert returns a self-signed server certificate that expires after
+// days days, plus a pool that trusts it.
+//
+// WHY generate one: httptest's built-in certificate is valid for decades, so
+// it can never exercise the "expires soon" branch.
+func shortLivedCert(t *testing.T, days int) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+
+	template := new(x509.Certificate)
+	template.SerialNumber = big.NewInt(1)
+	template.Subject = pkix.Name{CommonName: "probe test"}
+	template.NotBefore = time.Now().Add(-time.Hour)
+	template.NotAfter = time.Now().Add(time.Duration(days) * 24 * time.Hour)
+	template.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign
+	template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	template.BasicConstraintsValid = true
+	template.IsCA = true
+	template.DNSNames = []string{"localhost"}
+	template.IPAddresses = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("create certificate: %v", err)
+	}
+
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse certificate: %v", err)
+	}
+
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  key,
+	}, roots
+}
+
+func TestCheckFailsWhenTLSCertExpiresSoon(t *testing.T) {
+	cert, roots := shortLivedCert(t, 5)
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	defer srv.Close()
+
+	// WHY a custom client: the httptest client trusts its own generated
+	// certificate, not the one made above.
+	client := &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots},
+	}}
+
+	got := Check(context.Background(), client, config.Site{
+		Name:         "expiring",
+		URL:          srv.URL,
+		ExpectStatus: http.StatusOK,
+	}, time.Second)
+
+	if got.Status != StatusFail {
+		t.Fatalf("Status = %q, want %q (err %q, days left %d)", got.Status, StatusFail, got.Err, got.TLSDaysLeft)
+	}
+	if !strings.Contains(got.Err, "TLS certificate expires in") {
+		t.Errorf("Err = %q, want the expiring-certificate reason", got.Err)
+	}
+	if got.TLSDaysLeft < 0 || got.TLSDaysLeft >= minTLSDays {
+		t.Errorf("TLSDaysLeft = %d, want a value under %d", got.TLSDaysLeft, minTLSDays)
 	}
 }
