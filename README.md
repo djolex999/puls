@@ -127,6 +127,62 @@ output writers, and `main` only calls `os.Exit(run(...))`.
 
 ## What I learned
 
-TODO: fill this in. Write down what was new or surprising about goroutines,
-context deadlines, `http.Client.Timeout`, `httptrace`, error wrapping, or
-testing with `httptest`, in your own words.
+I did not write this code by hand. A cheap AI worker (DeepSeek, run through
+Claude Code) generated it in parts, and I reviewed each part, ran the checks
+and had Claude Opus review the whole thing afterwards. So what follows is what
+I learned from reading and reviewing real Go, not from writing it from scratch.
+
+**Errors as values.** `config.Load` never panics. A bad config returns an
+error that wraps the sentinel `ErrInvalid` with `%w`, so `main` can ask
+`errors.Is(err, config.ErrInvalid)` instead of matching strings. An unreadable
+file deliberately does not wrap it, so "your file is wrong" and "I could not
+read your file" stay distinguishable.
+
+**Why the config has a second set of structs.** YAML cannot decode `"5s"` into
+a `time.Duration`, so `rawConfig` reads a string and `build()` parses it.
+`ExpectStatus` is an `*int` so that "key absent" (default 200) differs from an
+explicit `0`.
+
+**Silent defaults hide typos.** The first version ignored unknown YAML keys, so
+`timout: 5s` quietly became the 5s default. The review caught it, and
+`KnownFields(true)` now turns it into an error.
+
+**Context deadlines versus `http.Client.Timeout`.** Each attempt gets its own
+`context.WithTimeout`. The deadline covers DNS, connect, TLS and the wait for
+the first byte, and Ctrl-C can cancel everything through the parent context.
+`Client.Timeout` applies per call and the caller cannot cancel it. The worker
+first explained this wrongly in a comment, and the review corrected it.
+
+**Retry rules.** One retry after 500ms on a network error or a 5xx, never on a
+4xx, because a 5xx can be transient and a 4xx means the request itself is
+wrong. The retry pause also listens to the context, so a cancelled run does not
+wait it out.
+
+**A goroutine per site without a mutex.** `CheckAll` pre-sizes the result
+slice, and goroutine `i` writes only `results[i]`. Different elements are
+different memory, so there is no race and the YAML order is kept for free. A
+test checks the order and that the total time is well below the sum of the
+delays, which is what shows the checks really run concurrently. With 10,000
+sites I would need a worker pool or a semaphore.
+
+**`httptrace` callbacks can outlive the request.** Opus pointed out that after
+a timeout `client.Do` returns while the transport may still be dialling, so the
+DNS and first-byte callbacks can fire later. The timings are now atomics. Opus
+based this on reading the Go transport source; I have not reproduced it. The
+race detector does not show it, and no test covers it.
+
+**`encoding/json` writes a `time.Duration` as nanoseconds.** A field tagged
+`latency_ms` would have printed nanoseconds. The `report` package converts to
+milliseconds in a private struct, and the tags on `check.Result` are now
+`json:"-"`.
+
+**Testing the network without the network.** `httptest` servers cover 200, 404
+(no retry), 500 twice (retried once, then fail), 500 then 200, a handler that
+outlasts the timeout, a closed listener, and a TLS server. A short-lived
+certificate generated in the test covers the "under 14 days" failure. The retry
+delay is a package variable so tests do not wait 500ms.
+
+**Not covered.** DNS failures are never exercised by tests, because `httptest`
+URLs are IP addresses. Redirects are followed, so TLS and status describe the
+final hop. The slow-path test really sleeps 2.1s. Ctrl-C makes every site
+`fail` and the run exits 1. I accepted these trade-offs for v1.
