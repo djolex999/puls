@@ -1,4 +1,4 @@
-# probe
+# puls
 
 A small Go CLI that checks whether my production sites are up and healthy. It
 runs every check concurrently and reports, per site:
@@ -15,14 +15,14 @@ A network error or a 5xx response gets one retry after 500ms; a 4xx does not.
 ## Install
 
 ```sh
-go install github.com/djolex999/probe/cmd/probe@latest
+go install github.com/djolex999/puls/cmd/puls@latest
 ```
 
 ## Usage
 
 ```sh
-probe check sites.yaml
-probe check sites.yaml --json
+puls check sites.yaml
+puls check sites.yaml --json
 ```
 
 `--json` may come before or after the file name.
@@ -113,8 +113,8 @@ healthy.
 ## Project structure
 
 ```text
-probe/
-  cmd/probe/          command line: flags, signal handling, exit code
+puls/
+  cmd/puls/          command line: flags, signal handling, exit code
   internal/config/    parse and validate sites.yaml
   internal/check/     HTTP request, timings, TLS, retry, classification
   internal/report/    table and JSON output, exit code helper

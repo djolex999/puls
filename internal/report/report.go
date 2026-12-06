@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"text/tabwriter"
 
-	"github.com/djolex999/probe/internal/check"
+	"github.com/djolex999/puls/internal/check"
 )
 
 // Table writes results as an aligned table.

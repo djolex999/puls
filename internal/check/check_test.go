@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/djolex999/probe/internal/config"
+	"github.com/djolex999/puls/internal/config"
 )
 
 // useFastRetry shortens the retry pause for one test and restores it after.
@@ -359,7 +359,7 @@ func shortLivedCert(t *testing.T, days int) (tls.Certificate, *x509.CertPool) {
 
 	template := new(x509.Certificate)
 	template.SerialNumber = big.NewInt(1)
-	template.Subject = pkix.Name{CommonName: "probe test"}
+	template.Subject = pkix.Name{CommonName: "puls test"}
 	template.NotBefore = time.Now().Add(-time.Hour)
 	template.NotAfter = time.Now().Add(time.Duration(days) * 24 * time.Hour)
 	template.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/djolex999/probe/internal/check"
+	"github.com/djolex999/puls/internal/check"
 )
 
 // fieldsOf splits a report line on whitespace. Header cells like "TLS DAYS"

@@ -1,4 +1,4 @@
-// Command probe checks whether the sites in a YAML file are up, fast enough,
+// Command puls checks whether the sites in a YAML file are up, fast enough,
 // and have a TLS certificate that is not about to expire.
 package main
 
@@ -14,13 +14,13 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/djolex999/probe/internal/check"
-	"github.com/djolex999/probe/internal/config"
-	"github.com/djolex999/probe/internal/report"
+	"github.com/djolex999/puls/internal/check"
+	"github.com/djolex999/puls/internal/config"
+	"github.com/djolex999/puls/internal/report"
 )
 
 const usageText = `Usage:
-  probe check <file> [--json]
+  puls check <file> [--json]
 
 Checks every site in the YAML file concurrently and prints a table. With
 --json it prints one JSON array instead, with durations in milliseconds.
@@ -48,7 +48,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stdout)
 		return 0
 	default:
-		fmt.Fprintf(stderr, "probe: unknown command %q\n\n", args[0])
+		fmt.Fprintf(stderr, "puls: unknown command %q\n\n", args[0])
 		usage(stderr)
 		return 2
 	}
@@ -59,7 +59,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	jsonOutput := fs.Bool("json", false, "print one JSON array instead of a table")
 
 	// WHY this split: the flag package stops parsing at the first positional
-	// argument, so `probe check sites.yaml --json` would leave --json unread.
+	// argument, so `puls check sites.yaml --json` would leave --json unread.
 	// Gathering flags first makes their position on the line irrelevant.
 	var flags, positional []string
 	for _, arg := range args[1:] {
@@ -88,7 +88,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		// WHY exit 2: an unreadable file and an invalid config are both
 		// operator mistakes, and the spec reserves 0 and 1 for check outcomes.
-		fmt.Fprintf(stderr, "probe: %v\n", err)
+		fmt.Fprintf(stderr, "puls: %v\n", err)
 		return 2
 	}
 
@@ -112,7 +112,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		// A failed write is not a check failure, so it must not look like exit 1.
-		fmt.Fprintf(stderr, "probe: write output: %v\n", err)
+		fmt.Fprintf(stderr, "puls: write output: %v\n", err)
 		return 2
 	}
 

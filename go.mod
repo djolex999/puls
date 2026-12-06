@@ -1,4 +1,4 @@
-module github.com/djolex999/probe
+module github.com/djolex999/puls
 
 go 1.22
 

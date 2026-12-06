@@ -1,7 +1,7 @@
 // Package check probes every configured site and classifies the outcome as
 // ok, slow or fail.
 //
-// It owns the network side of probe: config holds what to check, check makes
+// It owns the network side of puls: config holds what to check, check makes
 // the requests, and internal/report turns the results into output.
 package check
 
@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/djolex999/probe/internal/config"
+	"github.com/djolex999/puls/internal/config"
 )
 
 // Status is the health classification of one site check.

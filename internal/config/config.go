@@ -1,4 +1,4 @@
-// Package config parses and validates the probe sites.yaml configuration.
+// Package config parses and validates the puls sites.yaml configuration.
 //
 // Load is the only exported function. Validation failures wrap ErrInvalid so
 // callers can tell a bad config file apart from an I/O failure.
@@ -36,7 +36,7 @@ type Config struct {
 	Sites []Site
 }
 
-// Site describes one site that probe checks.
+// Site describes one site that puls checks.
 type Site struct {
 	// Name is a short label used in output.
 	Name string

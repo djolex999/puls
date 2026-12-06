@@ -1,4 +1,4 @@
-# Example probe configuration. Copy to sites.yaml and edit.
+# Example puls configuration. Copy to sites.yaml and edit.
 timeout: 5s
 sites:
   - name: pripremi
