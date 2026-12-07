@@ -1,0 +1,17 @@
+# Version control, CI and worker scratch files are not needed to build.
+.git
+.github
+.dsworker
+.dsworker-log.md
+
+# Docs and the Dockerfile itself do not go into the build context.
+*.md
+Dockerfile
+.dockerignore
+
+# Local config: it is mounted at run time, never baked into the image, and a
+# real sites.yaml may name internal hosts.
+sites.yaml
+
+# Local build output, if a previous `go build` left a binary here.
+puls

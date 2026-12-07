@@ -18,6 +18,48 @@ A network error or a 5xx response gets one retry after 500ms; a 4xx does not.
 go install github.com/djolex999/puls/cmd/puls@latest
 ```
 
+## Docker
+
+Build a small static image:
+
+```sh
+docker build -t puls .
+```
+
+`puls` reads its config from a file, so mount one into the container. The image
+never contains `sites.yaml` — a real config may name internal hosts and is
+mounted read-only at run time:
+
+```sh
+docker run --rm -v "$PWD/sites.example.yaml:/config/sites.yaml:ro" puls
+```
+
+The default command is `check /config/sites.yaml`. Arguments after the image
+name replace that command, so pass the full one to change the file or flags:
+
+```sh
+docker run --rm -v "$PWD/sites.yaml:/config/sites.yaml:ro" \
+  puls check /config/sites.yaml --json
+```
+
+For Telegram alerts, forward the two variables from your shell (no values are
+stored in the image) and add `--telegram`:
+
+```sh
+docker run --rm \
+  -v "$PWD/sites.yaml:/config/sites.yaml:ro" \
+  -e PULS_TELEGRAM_TOKEN \
+  -e PULS_TELEGRAM_CHAT_ID \
+  puls check /config/sites.yaml --telegram
+```
+
+`-e NAME` without `=value` takes the value from your environment, so export
+them first as in [Telegram alerts](#telegram-alerts).
+
+The runtime is `gcr.io/distroless/static-debian12:nonroot`, which includes CA
+certificates (needed for HTTPS) and runs as a non-root user. The binary is
+built with `CGO_ENABLED=0`, so it is static and needs no libc.
+
 ## Usage
 
 ```sh
