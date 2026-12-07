@@ -241,6 +241,44 @@ func TestTelegramTransportErrorHidesToken(t *testing.T) {
 	}
 }
 
+func TestTelegramRequestTimesOut(t *testing.T) {
+	const token = "secret-token"
+
+	old := requestTimeout
+	requestTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { requestTimeout = old })
+
+	// The handler blocks until released or until the client gives up, so the
+	// request cannot succeed. Cleanups run LIFO: close(release) first, then
+	// srv.Close, so httptest does not wait on a blocked handler.
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	setBaseURL(t, srv.URL)
+
+	start := time.Now()
+	err := Telegram(context.Background(), http.DefaultClient, token, "42", []check.Result{
+		{Name: "down", URL: "https://down.example", Status: check.StatusFail, Err: "boom"},
+	})
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("Telegram() error = nil, want a timeout error")
+	}
+	if elapsed >= time.Second {
+		t.Errorf("Telegram() took %v, want well under 1s", elapsed)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error %q leaks the bot token", err)
+	}
+}
+
 func TestTelegramKeepsGoingAfterOneMessageFails(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

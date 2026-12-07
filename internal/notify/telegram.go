@@ -26,14 +26,19 @@ import (
 // touch the real Telegram service.
 var BaseURL = "https://api.telegram.org"
 
-// WHY package variables: tests shrink the wait cap and the unit so a retry
-// test finishes in milliseconds. Production never changes them.
+// WHY package variables: tests shrink the wait cap, the unit and the request
+// timeout so retry and timeout tests finish in milliseconds. Production never
+// changes them.
 var (
 	// maxRetryWait caps how long a 429 response can make Telegram wait.
 	maxRetryWait = 30 * time.Second
 
 	// retryUnit is the duration of one retry_after second.
 	retryUnit = time.Second
+
+	// requestTimeout bounds one HTTP attempt to Telegram. The shared client
+	// has no Timeout, so without this a hung request blocks the CLI.
+	requestTimeout = 10 * time.Second
 )
 
 // Telegram sends one plain-text message for every result whose status is fail.
@@ -78,19 +83,28 @@ func sendMessage(ctx context.Context, client *http.Client, token, chatID, text s
 	endpoint := BaseURL + "/bot" + token + "/sendMessage"
 
 	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		// WHY a per-attempt context: the shared client has no Timeout, so
+		// each request needs its own deadline. It is cancelled explicitly
+		// after the attempt instead of deferred, so the 429 wait below does
+		// not keep it open.
+		attemptCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
 		if err != nil {
+			cancel()
 			return safeRequestError(err, token)
 		}
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := client.Do(req)
 		if err != nil {
+			cancel()
 			return safeRequestError(err, token)
 		}
 
 		body, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		cancel()
 		if readErr != nil {
 			return fmt.Errorf("telegram: read response: %v", readErr)
 		}
