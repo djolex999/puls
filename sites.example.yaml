@@ -10,3 +10,5 @@ sites:
     url: https://virwiki.dev
   - name: growthq
     url: https://growthq.rs
+  - name: alerttest
+    url: https://does-not-exist.invalid
