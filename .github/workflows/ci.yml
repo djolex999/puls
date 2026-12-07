@@ -1,0 +1,48 @@
+# Runs on every push and pull request: formatting, vet, tests (with the race
+# detector) and a Docker build, so a broken Dockerfile is caught before it
+# matters. The image is built but never pushed anywhere.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t puls:ci .
+      - name: Smoke test
+        # A missing config must exit 2 with a clear error: proves the binary
+        # starts and the entrypoint works, without touching the network.
+        run: |
+          set +e
+          docker run --rm puls:ci check /nope.yaml
+          code=$?
+          [ "$code" -eq 2 ] || { echo "expected exit 2, got $code"; exit 1; }
