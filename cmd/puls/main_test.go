@@ -8,7 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+
+	"github.com/djolex999/puls/internal/notify"
 )
 
 // writeConfig writes body to a fresh sites.yaml inside t.TempDir and returns
@@ -126,5 +131,181 @@ func TestRunJSONOutput(t *testing.T) {
 	// a nanosecond count leaking through instead of milliseconds.
 	if latency < 0 || latency > 2000 {
 		t.Errorf("latency_ms = %v, want milliseconds in [0, 2000]", latency)
+	}
+}
+
+func TestRunTelegramMissingEnv(t *testing.T) {
+	path := writeConfig(t, "sites:\n  - name: unreachable\n    url: https://example.com\n")
+
+	tests := []struct {
+		name      string
+		token     string
+		chatID    string
+		wantInErr []string
+	}{
+		{name: "both missing", wantInErr: []string{"PULS_TELEGRAM_TOKEN", "PULS_TELEGRAM_CHAT_ID"}},
+		{name: "missing token", chatID: "123", wantInErr: []string{"PULS_TELEGRAM_TOKEN"}},
+		{name: "missing chat id", token: "bot-token", wantInErr: []string{"PULS_TELEGRAM_CHAT_ID"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PULS_TELEGRAM_TOKEN", tt.token)
+			t.Setenv("PULS_TELEGRAM_CHAT_ID", tt.chatID)
+
+			var stdout, stderr bytes.Buffer
+			if got := run([]string{"check", path, "--telegram"}, &stdout, &stderr); got != 2 {
+				t.Fatalf("run() = %d, want 2 (stderr %q)", got, stderr.String())
+			}
+
+			for _, want := range tt.wantInErr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr = %q, want it to name %s", stderr.String(), want)
+				}
+			}
+			// The check must not run: the command refuses before printing a report.
+			if stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.String())
+			}
+		})
+	}
+}
+
+func TestRunTelegramSendsOneMessageForFailedSite(t *testing.T) {
+	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer failServer.Close()
+
+	path := writeConfig(t, configWithSite(failServer.URL))
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "telegram before the file", args: []string{"check", "--telegram", path}},
+		{name: "telegram after the file", args: []string{"check", path, "--telegram"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			type message struct {
+				ChatID string `json:"chat_id"`
+				Text   string `json:"text"`
+			}
+
+			var (
+				mu       sync.Mutex
+				messages []message
+				paths    []string
+			)
+			tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var got message
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Errorf("decode telegram body: %v", err)
+				}
+
+				mu.Lock()
+				messages = append(messages, got)
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer tg.Close()
+
+			oldBase := notify.BaseURL
+			notify.BaseURL = tg.URL
+			t.Cleanup(func() { notify.BaseURL = oldBase })
+
+			t.Setenv("PULS_TELEGRAM_TOKEN", "test-token")
+			t.Setenv("PULS_TELEGRAM_CHAT_ID", "42")
+
+			var stdout, stderr bytes.Buffer
+			if got := run(tt.args, &stdout, &stderr); got != 1 {
+				t.Fatalf("run() = %d, want 1 (stderr %q)", got, stderr.String())
+			}
+
+			mu.Lock()
+			gotMessages := append([]message(nil), messages...)
+			gotPaths := append([]string(nil), paths...)
+			mu.Unlock()
+
+			if len(gotMessages) != 1 {
+				t.Fatalf("telegram received %d messages, want exactly 1", len(gotMessages))
+			}
+			if gotPaths[0] != "/bottest-token/sendMessage" {
+				t.Errorf("path = %q, want /bottest-token/sendMessage", gotPaths[0])
+			}
+			if gotMessages[0].ChatID != "42" {
+				t.Errorf("chat_id = %q, want 42", gotMessages[0].ChatID)
+			}
+			if !strings.Contains(gotMessages[0].Text, "test") || !strings.Contains(gotMessages[0].Text, failServer.URL) {
+				t.Errorf("text = %q, want it to contain the site name and URL", gotMessages[0].Text)
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "test-token") {
+				t.Error("output leaks the bot token")
+			}
+		})
+	}
+}
+
+func TestRunTelegramWarningDoesNotChangeExitCode(t *testing.T) {
+	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer failServer.Close()
+
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer tg.Close()
+
+	oldBase := notify.BaseURL
+	notify.BaseURL = tg.URL
+	t.Cleanup(func() { notify.BaseURL = oldBase })
+
+	t.Setenv("PULS_TELEGRAM_TOKEN", "test-token")
+	t.Setenv("PULS_TELEGRAM_CHAT_ID", "42")
+
+	path := writeConfig(t, configWithSite(failServer.URL))
+
+	var stdout, stderr bytes.Buffer
+	if got := run([]string{"check", path, "--telegram"}, &stdout, &stderr); got != 1 {
+		t.Fatalf("run() = %d, want 1: a notify error must not change the exit code", got)
+	}
+	if !strings.Contains(stderr.String(), "telegram") {
+		t.Errorf("stderr = %q, want a telegram warning", stderr.String())
+	}
+}
+
+func TestRunTelegramNotCalledWhenAllHealthy(t *testing.T) {
+	okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okServer.Close()
+
+	var calls atomic.Int32
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer tg.Close()
+
+	oldBase := notify.BaseURL
+	notify.BaseURL = tg.URL
+	t.Cleanup(func() { notify.BaseURL = oldBase })
+
+	t.Setenv("PULS_TELEGRAM_TOKEN", "test-token")
+	t.Setenv("PULS_TELEGRAM_CHAT_ID", "42")
+
+	path := writeConfig(t, configWithSite(okServer.URL))
+
+	var stdout, stderr bytes.Buffer
+	if got := run([]string{"check", path, "--telegram"}, &stdout, &stderr); got != 0 {
+		t.Fatalf("run() = %d, want 0 (stderr %q)", got, stderr.String())
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("telegram received %d requests, want 0", got)
 	}
 }

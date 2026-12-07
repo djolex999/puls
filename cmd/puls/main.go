@@ -16,14 +16,19 @@ import (
 
 	"github.com/djolex999/puls/internal/check"
 	"github.com/djolex999/puls/internal/config"
+	"github.com/djolex999/puls/internal/notify"
 	"github.com/djolex999/puls/internal/report"
 )
 
 const usageText = `Usage:
-  puls check <file> [--json]
+  puls check <file> [--json] [--telegram]
 
 Checks every site in the YAML file concurrently and prints a table. With
 --json it prints one JSON array instead, with durations in milliseconds.
+With --telegram it also sends one Telegram message per failed site.
+
+--telegram reads PULS_TELEGRAM_TOKEN and PULS_TELEGRAM_CHAT_ID from the
+environment and refuses to run if either is empty.
 
 Exit codes:
   0  every site is ok or slow
@@ -57,6 +62,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { usage(stderr) }
 	jsonOutput := fs.Bool("json", false, "print one JSON array instead of a table")
+	telegram := fs.Bool("telegram", false, "send one Telegram message per failed site")
 
 	// WHY this split: the flag package stops parsing at the first positional
 	// argument, so `puls check sites.yaml --json` would leave --json unread.
@@ -82,6 +88,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() != 1 {
 		usage(stderr)
 		return 2
+	}
+
+	// WHY before config.Load and the checks: an operator who asked for alerts
+	// should hear about missing credentials immediately, not after a full run
+	// whose result cannot be delivered. Only names are printed, never values.
+	telegramToken := os.Getenv("PULS_TELEGRAM_TOKEN")
+	telegramChatID := os.Getenv("PULS_TELEGRAM_CHAT_ID")
+	if *telegram {
+		var missing []string
+		if telegramToken == "" {
+			missing = append(missing, "PULS_TELEGRAM_TOKEN")
+		}
+		if telegramChatID == "" {
+			missing = append(missing, "PULS_TELEGRAM_CHAT_ID")
+		}
+		if len(missing) > 0 {
+			fmt.Fprintf(stderr, "puls: --telegram needs %s\n", strings.Join(missing, " and "))
+			return 2
+		}
 	}
 
 	cfg, err := config.Load(fs.Arg(0))
@@ -116,7 +141,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	return report.ExitCode(results)
+	exitCode := report.ExitCode(results)
+
+	// WHY only on failure and why the error is a warning: the exit code
+	// describes the health of the sites. An undelivered alert is worth
+	// telling the operator about, but it must not turn a healthy run into a
+	// failed one.
+	if *telegram && exitCode == 1 {
+		if err := notify.Telegram(ctx, client, telegramToken, telegramChatID, results); err != nil {
+			fmt.Fprintf(stderr, "puls: warning: %v\n", err)
+		}
+	}
+
+	return exitCode
 }
 
 // usage writes the command-line help to w.

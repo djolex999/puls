@@ -23,9 +23,10 @@ go install github.com/djolex999/puls/cmd/puls@latest
 ```sh
 puls check sites.yaml
 puls check sites.yaml --json
+puls check sites.yaml --telegram
 ```
 
-`--json` may come before or after the file name.
+`--json` and `--telegram` may come before or after the file name.
 
 `sites.yaml` lists the sites and an optional timeout (default `5s`). See
 [`sites.example.yaml`](sites.example.yaml):
@@ -102,6 +103,35 @@ Illustrative output — your values will differ:
 `tls_days_left` is `-1` for plain HTTP, and `err` is omitted when a site is
 healthy.
 
+## Telegram alerts
+
+`--telegram` sends one plain-text Telegram message per failed site after the
+report is printed. `ok` and `slow` sites send nothing.
+
+The bot token and chat id come only from the environment, never from
+`sites.yaml`:
+
+```sh
+export PULS_TELEGRAM_TOKEN="<bot token from @BotFather>"
+export PULS_TELEGRAM_CHAT_ID="<chat id>"
+puls check sites.yaml --telegram
+```
+
+If either variable is empty, `puls` names the missing one, exits 2, and runs no
+checks. A message looks like:
+
+```text
+puls: vir is DOWN (https://virwiki.dev) - context deadline exceeded
+```
+
+Telegram rate-limits bots. On `429 Too Many Requests`, `puls` reads
+`parameters.retry_after` (falling back to the `Retry-After` header, then one
+second), waits at most 30 seconds, and retries that one message once. A second
+429 is an error, and so is any other non-2xx response.
+
+A notification failure is printed to stderr as a warning and does not change
+the exit code: the run still exits 1 when a site failed and 0 when none did.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -117,6 +147,7 @@ puls/
   cmd/puls/          command line: flags, signal handling, exit code
   internal/config/    parse and validate sites.yaml
   internal/check/     HTTP request, timings, TLS, retry, classification
+  internal/notify/    Telegram alerts for failed sites
   internal/report/    table and JSON output, exit code helper
   sites.example.yaml
   README.md
