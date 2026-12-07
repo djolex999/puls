@@ -28,4 +28,15 @@ jobs:
       - name: Check sites
         # shortcut: checks sites.example.yaml, which lists the real sites;
         # switch to a dedicated sites.yaml if the example ever diverges.
-        run: ./puls check sites.example.yaml
+        env:
+          PULS_TELEGRAM_TOKEN: ${{ secrets.PULS_TELEGRAM_TOKEN }}
+          PULS_TELEGRAM_CHAT_ID: ${{ secrets.PULS_TELEGRAM_CHAT_ID }}
+        run: |
+          # WHY conditional: --telegram exits 2 when its variables are empty,
+          # so without the two repository secrets the check still runs, just
+          # without alerts.
+          args=""
+          if [ -n "$PULS_TELEGRAM_TOKEN" ] && [ -n "$PULS_TELEGRAM_CHAT_ID" ]; then
+            args="--telegram"
+          fi
+          ./puls check sites.example.yaml $args
