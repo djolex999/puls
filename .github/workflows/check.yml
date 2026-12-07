@@ -1,0 +1,31 @@
+# Hourly uptime check. The run fails (and GitHub emails the repo owner) when
+# puls exits 1 (a site failed) or 2 (bad config).
+name: check
+
+on:
+  schedule:
+    - cron: "0 * * * *" # every hour, UTC
+  workflow_dispatch: {} # run it by hand from the Actions tab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o puls ./cmd/puls
+      - name: Check sites
+        # shortcut: checks sites.example.yaml, which lists the real sites;
+        # switch to a dedicated sites.yaml if the example ever diverges.
+        run: ./puls check sites.example.yaml
